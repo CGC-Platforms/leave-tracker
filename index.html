@@ -8,6 +8,16 @@
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;900&display=swap" rel="stylesheet">
 <style>
+.balance-toolbar { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin:14px 0; font-size:13px; font-weight:600; color:#4a5568; }
+.balance-toolbar select { font:inherit; border:1.5px solid #e2e8f0; border-radius:8px; padding:7px 12px; background:#f7fafc; color:#2d3748; }
+.balance-edit { margin-inline-start:6px; white-space:nowrap; }
+.balance-modal .form-group { margin-top:12px; }
+.balance-summary { background:#f7fafc; border:1px solid #e2e8f0; border-radius:8px; padding:12px; color:#4a5568; font-size:14px; }
+.balance-preview { background:#edf6f2; color:#276749; border-radius:8px; padding:9px 12px; margin-top:12px; font-weight:700; font-size:14px; }
+.balance-message { color:#c53030; font-size:13px; margin-top:8px; }
+.balance-modal button:disabled { opacity:.6; cursor:not-allowed; }
+.balance-modal .modal-box { max-width:420px; max-height:90vh; overflow-y:auto; }
+
 * { margin: 0; padding: 0; box-sizing: border-box; }
 body { font-family: 'Tajawal', 'Segoe UI', Tahoma, sans-serif; background: #f3f5f8; color: #2d3748; direction: rtl; line-height: 1.6; }
 .navbar { background: #1e2530; color: white; padding: 0 24px; display: flex; align-items: center; justify-content: space-between; height: 54px; box-shadow: 0 1px 4px rgba(0,0,0,0.15); position: sticky; top: 0; z-index: 100; }
@@ -122,10 +132,26 @@ tr:hover td { background: #f7fafc; }
 <input type="email" id="new-emp-email" placeholder="البريد الإلكتروني" />
 <button class="btn-green" onclick="addEmployee()">إضافة</button>
 </div>
+<div class="balance-toolbar"><label for="balance-year">سنة رصيد الإجازات</label><select id="balance-year" onchange="changeBalanceYear(this.value)"></select></div>
 <div id="employees-list" class="loading table-scroll">جارٍ التحميل...</div>
 </div>
 </div>
 <div class="modal-overlay" id="edit-leave-modal" style="display:none"><div class="modal-box"><h2>تعديل الإجازة</h2><input type="hidden" id="edit-leave-id" /><div class="form-group"><label>تاريخ البداية</label><input type="date" id="edit-leave-start" /></div><div class="form-group"><label>تاريخ النهاية</label><input type="date" id="edit-leave-end" /></div><div class="modal-actions"><button class="btn-green" onclick="saveLeaveEdit()">حفظ التعديلات</button><button class="btn btn-delete" onclick="deleteLeaveFromModal()">حذف الإجازة</button><button class="btn" onclick="closeEditLeave()">إلغاء</button></div></div></div>
+<div class="modal-overlay balance-modal" id="edit-balance-modal" role="dialog" aria-modal="true" aria-labelledby="balance-modal-title" style="display:none">
+  <div class="modal-box">
+    <h2 id="balance-modal-title">تعديل رصيد الإجازات</h2>
+    <div class="balance-summary">
+      <strong id="balance-person"></strong>
+      <div id="balance-details"></div>
+    </div>
+    <div class="form-group"><label for="balance-operation">نوع التعديل</label><select id="balance-operation" onchange="changeBalanceOperation()"><option value="set">تحديد الرصيد المتبقي</option><option value="add">إضافة أيام إلى الرصيد</option><option value="subtract">خصم أيام من الرصيد</option></select></div>
+    <div class="form-group"><label for="balance-amount" id="balance-amount-label">الرصيد المتبقي الجديد</label><input type="number" id="balance-amount" step="1" inputmode="numeric" oninput="updateBalancePreview()" /></div>
+    <div id="balance-preview" class="balance-preview" aria-live="polite"></div>
+    <p class="days-preview">يُحفظ التعديل لهذه السنة، وتُخصم الإجازات المعتمدة تلقائياً دون تعديل سجل الإجازات.</p>
+    <div id="balance-message" class="balance-message" role="alert"></div>
+    <div class="modal-actions"><button type="button" id="save-balance-btn" class="btn-green" onclick="saveBalanceEdit()">حفظ الرصيد</button><button type="button" class="btn" id="cancel-balance-btn" onclick="closeBalanceEdit()">إلغاء</button></div>
+  </div>
+</div>
   <script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@4/dist/email.min.js"></script>
   <script>
   const EMAILJS_SERVICE="service_9vkcpeo";const EMAILJS_TEMPLATE="template_xykx1lg";const EMAILJS_PUBLIC_KEY="sltwrjL9WXGInu62s";if(window.emailjs)emailjs.init(EMAILJS_PUBLIC_KEY);
@@ -136,7 +162,20 @@ async function api(path,method,body){method=method||"GET";var opts={method:metho
 function statusPriority(st){if(st==="active")return 0;if(st==="upcoming")return 1;return 2;}
 function sortLeaves(arr){return arr.slice().sort(function(a,b){var pa=statusPriority(getStatus(a.start_date,a.end_date));var pb=statusPriority(getStatus(b.start_date,b.end_date));if(pa!==pb)return pa-pb;return new Date(a.start_date)-new Date(b.start_date);});}
 function statusBadge(st){if(st==="active")return'<span class="badge badge-active">في إجازة</span>';if(st==="upcoming")return'<span class="badge badge-upcoming">قادمة</span>';return'<span class="badge badge-ended">انتهت</span>';}
-function calcDays(s,e){return Math.round((new Date(e)-new Date(s))/86400000)+1;}var ANNUAL_ALLOWANCE_DEFAULT=34;var ANNUAL_ALLOWANCE_OVERRIDES={"عبدالرحمن الطلاسي":48,"عبدالعزيز القضيبي":48};function getAllowance(name){return ANNUAL_ALLOWANCE_OVERRIDES.hasOwnProperty(name)?ANNUAL_ALLOWANCE_OVERRIDES[name]:ANNUAL_ALLOWANCE_DEFAULT;}function usedDaysThisYear(empId){var y=new Date().getFullYear();return allLeaves.filter(function(l){return l.employee_id===empId&&new Date(l.start_date).getFullYear()===y;}).reduce(function(sum,l){return sum+calcDays(l.start_date,l.end_date);},0);}
+function calcDays(s,e){return Math.round((new Date(e)-new Date(s))/86400000)+1;}var ANNUAL_ALLOWANCE_DEFAULT=34;
+var ANNUAL_ALLOWANCE_OVERRIDES={"عبدالرحمن الطلاسي":48,"عبدالعزيز القضيبي":48};
+function currentBalanceYear(){return Number(new Intl.DateTimeFormat("en-US",{timeZone:"Asia/Riyadh",year:"numeric"}).format(new Date()));}
+function getAllowance(emp,year){
+  var allowances=emp.yearly_leave_allowances;
+  var stored=allowances&&allowances[String(year)];
+  if(Number.isSafeInteger(stored)&&stored>=0)return stored;
+  return Object.prototype.hasOwnProperty.call(ANNUAL_ALLOWANCE_OVERRIDES,emp.name)?ANNUAL_ALLOWANCE_OVERRIDES[emp.name]:ANNUAL_ALLOWANCE_DEFAULT;
+}
+function usedDaysInYear(empId,year,leaves){
+  return (leaves||allLeaves).filter(function(l){return String(l.employee_id)===String(empId)&&Number(String(l.start_date).slice(0,4))===year;}).reduce(function(sum,l){return sum+calcDays(l.start_date,l.end_date);},0);
+}
+function getRemaining(emp,year,leaves){return getAllowance(emp,year)-usedDaysInYear(emp.id,year,leaves);}
+
 function fmt(d){return new Date(d).toLocaleDateString("ar-SA",{year:"numeric",month:"short",day:"numeric",calendar:"gregory"});}function fmtRange(s,e){var sd=new Date(s),ed=new Date(e);var sameYear=sd.getFullYear()===ed.getFullYear();var sameMonth=sameYear&&sd.getMonth()===ed.getMonth();var startPart;if(sameMonth){startPart=sd.toLocaleDateString("ar-SA",{day:"numeric",calendar:"gregory"});}else if(sameYear){startPart=sd.toLocaleDateString("ar-SA",{day:"numeric",month:"short",calendar:"gregory"});}else{startPart=fmt(s);}return startPart+' <span class="date-sep">←</span> '+fmt(e);}
 function daysUntil(s){var t=new Date();t.setHours(0,0,0,0);var sd=new Date(s);var diff=Math.round((sd-t)/86400000);if(diff===0)return"اليوم";if(diff===1)return"غداً";if(diff>1)return"بعد "+diff+" يوم";return null;}
 async function loadAll(){var results=await Promise.all([api("leaves?status=eq.approved&select=*,employees(name)&order=start_date.asc"),api("employees?select=*&order=name.asc"),api("leaves?status=eq.pending&select=*,employees(name,email)&order=created_at.asc")]);allLeaves=results[0]||[];allEmployees=results[1]||[];var pendingLeaves=results[2]||[];renderStats(pendingLeaves.length);renderPending(pendingLeaves);renderTable();populateSelects();renderEmployees();}
@@ -144,7 +183,7 @@ function renderStats(pendingCount){document.getElementById("stat-total").textCon
 function renderPending(pending){var sec=document.getElementById("pending-section");var el=document.getElementById("pending-table");if(pending.length===0){sec.style.display="none";return;}sec.style.display="block";el.classList.remove("loading");var html='<table><thead><tr><th>الموظف</th><th>من</th><th>إلى</th><th>الأيام</th><th>الإجراء</th></tr></thead><tbody>';pending.forEach(function(l){var name=l.employees?l.employees.name:(l.employee_name||"");html+='<tr><td>'+name+'</td><td>'+fmt(l.start_date)+'</td><td>'+fmt(l.end_date)+'</td><td>'+calcDays(l.start_date,l.end_date)+'</td><td><button class="btn btn-approve" onclick="approveLeave('+l.id+')">قبول</button> <button class="btn btn-reject" onclick="rejectLeave('+l.id+')">رفض</button></td></tr>';});html+='</tbody></table>';el.innerHTML=html;}
 function renderTable(){var el=document.getElementById("leaves-table");el.classList.remove("loading");var sorted=sortLeaves(allLeaves);if(sorted.length===0){el.innerHTML='<div class="empty">لا توجد إجازات موافق عليها</div>';return;}var html='<table><thead><tr><th>الموظف</th><th>الفترة</th><th>عدد الأيام</th><th>الحالة</th><th>تعديل</th></tr></thead><tbody>';sorted.forEach(function(l,i){var name=l.employees?l.employees.name:(l.employee_name||"");var st=getStatus(l.start_date,l.end_date);var daysTag="";if(st==="upcoming"){var u=daysUntil(l.start_date);if(u)daysTag='<br><span class="days-until">'+u+'</span>';}html+='<tr><td>'+name+'</td><td>'+fmtRange(l.start_date,l.end_date)+daysTag+'</td><td>'+calcDays(l.start_date,l.end_date)+' يوم</td><td>'+statusBadge(st)+'</td><td><button class="btn btn-edit" onclick="openEditLeave('+l.id+')">تعديل</button></td></tr>';});html+='</tbody></table>';el.innerHTML=html;}
 function populateSelects(){var sel=document.getElementById("add-name");sel.innerHTML='<option value="">-- اختر موظفاً --</option>';allEmployees.forEach(function(e){sel.innerHTML+='<option value="'+e.id+'">'+e.name+'</option>';});}
-function renderEmployees(){var el=document.getElementById("employees-list");el.classList.remove("loading");if(allEmployees.length===0){el.innerHTML='<div class="empty">لا يوجد موظفون</div>';return;}var html='<table><thead><tr><th>الاسم</th><th>البريد الإلكتروني</th><th>عدد الإجازات</th><th>إجمالي الأيام</th><th>الرصيد</th><th>حذف</th></tr></thead><tbody>';allEmployees.forEach(function(e){var empLeaves=allLeaves.filter(function(l){return l.employee_id===e.id;});var leaveCount=empLeaves.length;var totalDays=empLeaves.reduce(function(sum,l){return sum+calcDays(l.start_date,l.end_date);},0);var remaining=getAllowance(e.name)-usedDaysThisYear(e.id);var remColor=remaining<=0?"#c53030":(remaining<=5?"#b7791f":"#2f9e6e");html+='<tr><td>'+e.name+'</td><td>'+(e.email||'—')+'</td><td style="text-align:center;font-weight:600;color:#3d5a80;">'+leaveCount+'</td><td style="text-align:center;font-weight:600;color:#2f9e6e;">'+totalDays+' يوم</td><td style="text-align:center;font-weight:700;color:'+remColor+';">'+remaining+' يوم</td><td><button class="btn btn-delete" onclick="deleteEmployee('+e.id+')">حذف</button></td></tr>';});html+='</tbody></table>';el.innerHTML=html;}
+function renderEmployees(){var el=document.getElementById("employees-list");el.classList.remove("loading");if(allEmployees.length===0){el.innerHTML='<div class="empty">لا يوجد موظفون</div>';return;}var html='<table><thead><tr><th>الاسم</th><th>البريد الإلكتروني</th><th>عدد الإجازات</th><th>إجمالي الأيام</th><th>الرصيد '+balanceYear+'</th><th>حذف</th></tr></thead><tbody>';allEmployees.forEach(function(e){var empLeaves=allLeaves.filter(function(l){return l.employee_id===e.id;});var leaveCount=empLeaves.length;var totalDays=empLeaves.reduce(function(sum,l){return sum+calcDays(l.start_date,l.end_date);},0);var remaining=getRemaining(e,balanceYear);var remColor=remaining<=0?"#c53030":(remaining<=5?"#b7791f":"#2f9e6e");html+='<tr><td>'+e.name+'</td><td>'+(e.email||'—')+'</td><td style="text-align:center;font-weight:600;color:#3d5a80;">'+leaveCount+'</td><td style="text-align:center;font-weight:600;color:#2f9e6e;">'+totalDays+' يوم</td><td style="text-align:center;font-weight:700;color:'+remColor+';">'+remaining+' يوم <button type="button" class="btn btn-edit balance-edit" onclick="openBalanceEdit('+e.id+')">تعديل الرصيد</button></td><td><button class="btn btn-delete" onclick="deleteEmployee('+e.id+')">حذف</button></td></tr>';});html+='</tbody></table>';el.innerHTML=html;}
 function onAddStartChange(){var s=document.getElementById("add-start").value;if(s){var min=new Date(s);min.setDate(min.getDate()+1);document.getElementById("add-end").min=min.toISOString().split("T")[0];}updateAddDays();}
 function updateAddDays(){var s=document.getElementById("add-start").value;var e=document.getElementById("add-end").value;var p=document.getElementById("add-days-preview");if(s&&e&&new Date(e)>new Date(s)){p.textContent="مدة الإجازة: "+calcDays(s,e)+" يوم";}else{p.textContent="";}}
 async function addLeave(){var empId=document.getElementById("add-name").value;var start=document.getElementById("add-start").value;var end=document.getElementById("add-end").value;if(!empId||!start||!end){alert("يرجى تعبئة جميع الحقول");return;}var inserted=await api("leaves","POST",{employee_id:parseInt(empId),start_date:start,end_date:end,status:"approved"});if(inserted&&inserted.length>0){document.getElementById("add-name").value="";document.getElementById("add-start").value="";document.getElementById("add-end").value="";document.getElementById("add-days-preview").textContent="";loadAll();}else{alert("حدث خطأ أثناء الإضافة");}}
@@ -152,6 +191,105 @@ async function approveLeave(id){var rows=await api("leaves?id=eq."+id+"&select=*
 async function deleteLeave(id){if(!confirm("هل أنت متأكد من حذف هذه الإجازة؟"))return;await api("leaves?id=eq."+id,"DELETE");loadAll();}
 async function addEmployee(){var name=document.getElementById("new-emp-name").value.trim();var email=document.getElementById("new-emp-email").value.trim();if(!name){alert("يرجى إدخال اسم الموظف");return;}var body={name:name};if(email)body.email=email;var inserted=await api("employees","POST",body);if(inserted&&inserted.length>0){document.getElementById("new-emp-name").value="";document.getElementById("new-emp-email").value="";loadAll();}else{alert("حدث خطأ أثناء الإضافة");}}
 async function deleteEmployee(id){if(!confirm("هل أنت متأكد من حذف هذا الموظف؟"))return;await api("employees?id=eq."+id,"DELETE");loadAll();} function openEditLeave(id){var l=allLeaves.find(function(x){return x.id===id;});if(!l)return;document.getElementById("edit-leave-id").value=id;document.getElementById("edit-leave-start").value=l.start_date;document.getElementById("edit-leave-end").value=l.end_date;document.getElementById("edit-leave-modal").style.display="flex";} function closeEditLeave(){document.getElementById("edit-leave-modal").style.display="none";} async function saveLeaveEdit(){var id=document.getElementById("edit-leave-id").value;var start=document.getElementById("edit-leave-start").value;var end=document.getElementById("edit-leave-end").value;if(!start||!end||new Date(end)<new Date(start)){alert("يرجى إدخال تواريخ صحيحة");return;}await api("leaves?id=eq."+id,"PATCH",{start_date:start,end_date:end});closeEditLeave();loadAll();} async function deleteLeaveFromModal(){var id=document.getElementById("edit-leave-id").value;if(!confirm("هل أنت متأكد من حذف هذه الإجازة؟"))return;await api("leaves?id=eq."+id,"DELETE");closeEditLeave();loadAll();}
+var balanceYear=currentBalanceYear(), balanceEditState=null, balanceSaving=false;
+function initBalanceYear(){
+  var select=document.getElementById("balance-year"), year=currentBalanceYear();
+  select.innerHTML="";
+  [year-1,year,year+1].forEach(function(y){var opt=document.createElement("option");opt.value=String(y);opt.textContent=String(y)+(y===year?" (السنة الحالية)":"");select.appendChild(opt);});
+  select.value=String(balanceYear);
+}
+function changeBalanceYear(value){balanceYear=Number(value);renderEmployees();}
+function balanceElement(id){return document.getElementById(id);}
+function openBalanceEdit(id){
+  var emp=allEmployees.find(function(e){return String(e.id)===String(id);});
+  if(!emp)return;
+  balanceEditState={id:emp.id,year:balanceYear,allowance:getAllowance(emp,balanceYear),used:usedDaysInYear(emp.id,balanceYear),remaining:getRemaining(emp,balanceYear)};
+  balanceElement("balance-person").textContent=emp.name+" — "+balanceYear;
+  balanceElement("balance-details").textContent="الرصيد المتبقي: "+balanceEditState.remaining+" يوم | الأيام المعتمدة: "+balanceEditState.used+" يوم";
+  balanceElement("balance-operation").value="set";
+  balanceElement("balance-amount").value=String(balanceEditState.remaining);
+  balanceElement("balance-amount").removeAttribute("min");
+  balanceElement("balance-amount-label").textContent="الرصيد المتبقي الجديد";
+  balanceElement("balance-message").textContent="";
+  balanceElement("edit-balance-modal").style.display="flex";
+  updateBalancePreview();
+  balanceElement("balance-amount").focus();
+}
+function closeBalanceEdit(){
+  if(balanceSaving)return;
+  balanceElement("edit-balance-modal").style.display="none";
+  balanceEditState=null;
+}
+function changeBalanceOperation(){
+  if(!balanceEditState)return;
+  var op=balanceElement("balance-operation").value, amount=balanceElement("balance-amount");
+  balanceElement("balance-amount-label").textContent=op==="set"?"الرصيد المتبقي الجديد":"عدد الأيام";
+  if(op==="set"){amount.removeAttribute("min");amount.value=String(balanceEditState.remaining);}
+  else{amount.min="1";amount.value="1";}
+  updateBalancePreview();
+}
+function calculateBalanceEdit(state,operation,raw){
+  if(!state||String(raw).trim()===""||!["set","add","subtract"].includes(operation))return null;
+  var amount=Number(raw);
+  if(!Number.isSafeInteger(amount)||(operation!=="set"&&amount<1))return null;
+  var remaining=operation==="set"?amount:state.remaining+(operation==="add"?amount:-amount);
+  var allowance=remaining+state.used;
+  if(!Number.isSafeInteger(remaining)||!Number.isSafeInteger(allowance)||allowance<0||allowance>2147483647)return null;
+  return {remaining:remaining,allowance:allowance};
+}
+function updateBalancePreview(){
+  if(!balanceEditState)return;
+  var result=calculateBalanceEdit(balanceEditState,balanceElement("balance-operation").value,balanceElement("balance-amount").value);
+  balanceElement("balance-preview").textContent=result?"الرصيد بعد التعديل: "+result.remaining+" يوم":"أدخل عدد أيام صحيحاً (لا يمكن أن يكون إجمالي الاستحقاق سالباً).";
+  balanceElement("save-balance-btn").disabled=balanceSaving||!result;
+}
+async function balanceApi(path,method,body){
+  var opts={method:method||"GET",headers:{"apikey":SUPABASE_KEY,"Authorization":"Bearer "+SUPABASE_KEY,"Content-Type":"application/json","Prefer":"return=representation"}};
+  if(body)opts.body=JSON.stringify(body);
+  var response=await fetch(SUPABASE_URL+"/rest/v1/"+path,opts);
+  if(!response.ok)throw new Error("تعذر الاتصال بقاعدة البيانات");
+  return response.json();
+}
+async function saveBalanceEdit(){
+  if(balanceSaving||!balanceEditState)return;
+  var state=balanceEditState, result=calculateBalanceEdit(state,balanceElement("balance-operation").value,balanceElement("balance-amount").value);
+  if(!result)return;
+  balanceSaving=true;
+  balanceElement("balance-message").textContent="";
+  balanceElement("save-balance-btn").disabled=true;
+  balanceElement("save-balance-btn").textContent="جارٍ الحفظ...";
+  balanceElement("cancel-balance-btn").disabled=true;
+  balanceElement("balance-operation").disabled=true;
+  balanceElement("balance-amount").disabled=true;
+  try{
+    var id=encodeURIComponent(state.id);
+    var rows=await Promise.all([balanceApi("employees?id=eq."+id+"&select=id,name,yearly_leave_allowances"),balanceApi("leaves?status=eq.approved&employee_id=eq."+id+"&select=employee_id,start_date,end_date")]);
+    var emp=rows[0][0];
+    if(!emp)throw new Error("لم يعد الموظف موجوداً.");
+    if(getAllowance(emp,state.year)!==state.allowance||usedDaysInYear(emp.id,state.year,rows[1])!==state.used)throw new Error("تغير رصيد الموظف أو الإجازات منذ فتح النافذة. ألغِ التعديل وحدّث الصفحة ثم حاول مجدداً.");
+    var newAllowances=Object.assign({},emp.yearly_leave_allowances||{});
+    newAllowances[String(state.year)]=result.allowance;
+    var saved=await balanceApi("employees?id=eq."+id,"PATCH",{yearly_leave_allowances:newAllowances});
+    if(!Array.isArray(saved)||!saved.length||!saved[0].yearly_leave_allowances||saved[0].yearly_leave_allowances[String(state.year)]!==result.allowance)throw new Error("لم يتم تأكيد حفظ الرصيد. يرجى المحاولة مرة أخرى.");
+    var local=allEmployees.find(function(e){return String(e.id)===String(state.id);});
+    if(local)local.yearly_leave_allowances=saved[0].yearly_leave_allowances;
+    renderEmployees();
+    balanceSaving=false;
+    closeBalanceEdit();
+  }catch(error){
+    balanceElement("balance-message").textContent=error.message||"تعذر حفظ الرصيد. يرجى المحاولة مرة أخرى.";
+  }finally{
+    balanceSaving=false;
+    balanceElement("save-balance-btn").textContent="حفظ الرصيد";
+    balanceElement("cancel-balance-btn").disabled=false;
+    balanceElement("balance-operation").disabled=false;
+    balanceElement("balance-amount").disabled=false;
+    updateBalancePreview();
+  }
+}
+balanceElement("edit-balance-modal").addEventListener("keydown",function(e){if(e.key==="Escape")closeBalanceEdit();});
+initBalanceYear();
+
 loadAll();
 </script>
 </body>
